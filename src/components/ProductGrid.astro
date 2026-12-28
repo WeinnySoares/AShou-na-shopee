@@ -1,0 +1,259 @@
+---
+const base = import.meta.env.BASE_URL;
+const SHEET_CSV_URL = 'COLE_AQUI_O_LINK_CSV_PUBLICADO_DA_SUA_PLANILHA';
+---
+
+<section class="toolbar" aria-label="Filtros de achadinhos">
+  <div class="chips" id="category-chips">
+    <button class="chip active" data-category="todos" type="button">Todos</button>
+    <button class="chip" data-category="roupas" type="button">👕 Roupas</button>
+    <button class="chip" data-category="utilidades" type="button">🏠 Utilidades</button>
+    <button class="chip" data-category="cupons" type="button">🎟️ Cupons</button>
+  </div>
+
+  <div class="controls">
+    <select id="store-filter" aria-label="Filtrar por loja">
+      <option value="todas">Todas as lojas</option>
+      <option value="Shopee">Shopee</option>
+      <option value="Mercado Livre">Mercado Livre</option>
+      <option value="Amazon">Amazon</option>
+    </select>
+
+    <input
+      id="search-input"
+      type="search"
+      placeholder="Buscar achadinho..."
+      aria-label="Buscar achadinho"
+    />
+  </div>
+</section>
+
+<section class="container">
+  <p class="status" id="status-text">Carregando achadinhos...</p>
+  <div class="grid" id="products-grid"></div>
+</section>
+
+<script define:vars={{ base, SHEET_CSV_URL }}>
+  const grid = document.getElementById('products-grid');
+  const statusEl = document.getElementById('status-text');
+  const searchInput = document.getElementById('search-input');
+  const storeSelect = document.getElementById('store-filter');
+  const chips = document.querySelectorAll('#category-chips .chip');
+
+  let allProducts = [];
+  let activeCategory = 'todos';
+
+  function escapeHtml(str = '') {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function parseCSV(text) {
+    const rows = [];
+    let currentRow = [];
+    let currentCell = '';
+    let inQuotes = false;
+
+    for (let i = 0; i < text.length; i++) {
+      const char = text[i];
+      const next = text[i + 1];
+
+      if (char === '"') {
+        if (inQuotes && next === '"') {
+          currentCell += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (char === ',' && !inQuotes) {
+        currentRow.push(currentCell.trim());
+        currentCell = '';
+      } else if ((char === '\n' || char === '\r') && !inQuotes) {
+        if (char === '\r' && next === '\n') i++;
+        currentRow.push(currentCell.trim());
+        if (currentRow.some((cell) => cell !== '')) rows.push(currentRow);
+        currentRow = [];
+        currentCell = '';
+      } else {
+        currentCell += char;
+      }
+    }
+
+    if (currentCell.length || currentRow.length) {
+      currentRow.push(currentCell.trim());
+      if (currentRow.some((cell) => cell !== '')) rows.push(currentRow);
+    }
+
+    if (rows.length < 2) return [];
+    const headers = rows[0].map((h) => h.trim());
+
+    return rows.slice(1).map((row) => {
+      const obj = {};
+      headers.forEach((header, idx) => {
+        obj[header] = row[idx] || '';
+      });
+      return obj;
+    }).filter((item) => item.title && item.url);
+  }
+
+  function render() {
+    const query = (searchInput.value || '').trim().toLowerCase();
+    const store = storeSelect.value;
+
+    const filtered = allProducts.filter((item) => {
+      const cat = (item.category || '').toLowerCase();
+      const itemStore = item.store || 'Shopee';
+      const matchCat = activeCategory === 'todos' || cat === activeCategory;
+      const matchStore = store === 'todas' || itemStore === store;
+      const haystack = `${item.title || ''} ${item.qualityNote || ''} ${itemStore}`.toLowerCase();
+      const matchQuery = !query || haystack.includes(query);
+      return matchCat && matchStore && matchQuery;
+    });
+
+    statusEl.textContent = filtered.length
+      ? `${filtered.length} achadinho(s) encontrado(s)`
+      : 'Nenhum achadinho encontrado com esses filtros.';
+
+    grid.innerHTML = filtered
+      .map((item) => {
+        const imgSrc = item.image || `${base}/logo-ashou.jpg`;
+        return `
+          <article class="card">
+            <div class="thumb-wrap">
+              ${item.badge ? `<span class="badge">${escapeHtml(item.badge)}</span>` : ''}
+              <span class="store-tag">${escapeHtml(item.store || 'Shopee')}</span>
+              <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(item.title)}" loading="lazy" />
+            </div>
+            <div class="card-body">
+              <h2 class="title">${escapeHtml(item.title)}</h2>
+              ${item.qualityNote ? `<p class="note">${escapeHtml(item.qualityNote)}</p>` : ''}
+              <div class="prices">
+                ${item.oldPrice ? `<span class="old">${escapeHtml(item.oldPrice)}</span>` : ''}
+                ${item.price ? `<strong class="new">${escapeHtml(item.price)}</strong>` : '<strong class="new">Ver preço</strong>'}
+              </div>
+              <a class="cta" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer nofollow">
+                Pegar oferta
+              </a>
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+  }
+
+  chips.forEach((chip) => {
+    chip.addEventListener('click', () => {
+      chips.forEach((c) => c.classList.remove('active'));
+      chip.classList.add('active');
+      activeCategory = chip.dataset.category || 'todos';
+      render();
+    });
+  });
+
+  searchInput.addEventListener('input', render);
+  storeSelect.addEventListener('change', render);
+
+  if (!SHEET_CSV_URL || SHEET_CSV_URL.startsWith('COLE_AQUI')) {
+    statusEl.textContent = 'Configure SHEET_CSV_URL em src/components/ProductGrid.astro com o CSV público da sua planilha.';
+  } else {
+    const sep = SHEET_CSV_URL.includes('?') ? '&' : '?';
+    fetch(`${SHEET_CSV_URL}${sep}t=${Date.now()}`)
+      .then((res) => {
+        if (!res.ok) throw new Error('Erro ao carregar planilha');
+        return res.text();
+      })
+      .then((csvText) => {
+        allProducts = parseCSV(csvText).reverse();
+        render();
+      })
+      .catch(() => {
+        statusEl.textContent = 'Não foi possível carregar os produtos da planilha agora.';
+      });
+  }
+</script>
+
+<style>
+  .toolbar {
+    max-width: 1120px;
+    margin: 1.5rem auto 0;
+    padding: 0 1rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.85rem;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .chips { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .chip {
+    border: 1.5px solid var(--border);
+    background: #fff;
+    color: var(--ink);
+    padding: 0.55rem 1rem;
+    border-radius: 999px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .chip.active, .chip:hover {
+    background: var(--pink);
+    border-color: var(--pink);
+    color: #fff;
+  }
+  .controls { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+  select, input[type='search'] {
+    border: 1.5px solid var(--border);
+    background: #fff;
+    border-radius: 10px;
+    padding: 0.55rem 0.8rem;
+    font-size: 0.95rem;
+    color: var(--ink);
+  }
+  .container { max-width: 1120px; margin: 0 auto; padding: 1rem 1rem 3.5rem; }
+  .status { font-size: 0.9rem; color: var(--muted); margin-bottom: 1rem; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(245px, 1fr));
+    gap: 1.25rem;
+  }
+  :global(.card) {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 8px 24px rgba(233, 30, 140, 0.08);
+  }
+  :global(.thumb-wrap) { position: relative; aspect-ratio: 1 / 1; background: var(--pink-soft); }
+  :global(.thumb-wrap img) { width: 100%; height: 100%; object-fit: cover; display: block; }
+  :global(.badge) {
+    position: absolute; top: 10px; left: 10px;
+    background: var(--ink); color: #fff;
+    font-size: 0.72rem; font-weight: 800;
+    padding: 0.28rem 0.6rem; border-radius: 999px;
+  }
+  :global(.store-tag) {
+    position: absolute; bottom: 10px; right: 10px;
+    background: rgba(255, 255, 255, 0.94); color: var(--pink-dark);
+    font-size: 0.72rem; font-weight: 800;
+    padding: 0.25rem 0.55rem; border-radius: 999px;
+    border: 1px solid var(--border);
+  }
+  :global(.card-body) { padding: 1rem; display: flex; flex-direction: column; gap: 0.55rem; flex: 1; }
+  :global(.title) {
+    font-size: 1rem; line-height: 1.3;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  :global(.note) { font-size: 0.84rem; color: var(--muted); flex: 1; }
+  :global(.prices) { display: flex; align-items: baseline; gap: 0.5rem; }
+  :global(.old) { font-size: 0.82rem; color: var(--muted); text-decoration: line-through; }
+  :global(.new) { font-size: 1.25rem; color: var(--pink-dark); font-weight: 900; }
+  :global(.cta) {
+    display: block; text-align: center; text-decoration: none;
+    background: var(--pink); color: #fff; font-weight: 800;
+    padding: 0.75rem; border-radius: 10px;
+  }
+  :global(.cta:hover) { background: var(--pink-dark); }
+</style>
